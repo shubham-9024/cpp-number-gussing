@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Play the Number Guessing Game powered by C++ compiled to WebAssembly with Emscripten." />
+  <title>Number Guessing Game</title>
+
+  <!-- Inline SVG favicon to avoid extra network requests or 404 errors -->
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%238b5cf6'/%3E%3Cstop offset='100%25' stop-color='%2338bdf8'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Ctext x='50%25' y='54%25' dominant-baseline='middle' text-anchor='middle' font-family='Arial,sans-serif' font-size='34' font-weight='800' fill='%23ffffff'%3E%3F%3C/text%3E%3C/svg%3E"
+  />
+
+  <!-- Typography: Space Grotesk (display), Inter (UI), JetBrains Mono (console) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@600;700&display=swap"
+    rel="stylesheet"
+  />
+
+  <link rel="stylesheet" href="./css/styles.css" />
+</head>
+<body>
+  <!-- Decorative animated background layers -->
+  <div class="bg-grid" aria-hidden="true"></div>
+  <div class="bg-orb orb-purple" aria-hidden="true"></div>
+  <div class="bg-orb orb-blue" aria-hidden="true"></div>
+  <div class="bg-orb orb-cyan" aria-hidden="true"></div>
+
+  <!-- Confetti canvas for the winning celebration -->
+  <canvas id="confettiCanvas" class="confetti-canvas" aria-hidden="true"></canvas>
+
+  <main class="page-wrapper">
+    <section class="game-shell" aria-label="Number Guessing Game">
+      <div class="game-card">
+        <!-- Compact status header -->
+        <header class="card-header">
+          <div class="engine-badge" id="engineBadge" role="status" aria-live="polite">
+            <span class="status-dot" id="statusDot"></span>
+            <span id="engineStatusText">Loading C++ Engine...</span>
+          </div>
+          <span class="tech-tag">C++ • WebAssembly</span>
+        </header>
+
+        <!-- Game title & instructions -->
+        <div class="hero">
+          <div class="logo-emblem" aria-hidden="true">
+            <span>?</span>
+          </div>
+          <h1 class="game-title">Number Guessing Game</h1>
+          <p class="game-subtitle" id="instructionsText">
+            I have selected a secret number between
+            <strong id="rangeMinLabel">1</strong> and
+            <strong id="rangeMaxLabel">100</strong>.
+            Try to guess it!
+          </p>
+        </div>
+
+        <!-- Live stats bar -->
+        <div class="stats-row" aria-label="Game statistics">
+          <div class="stat-pill">
+            <span class="stat-label">Attempts</span>
+            <span class="stat-value" id="attemptsValue">0</span>
+          </div>
+          <div class="stat-pill">
+            <span class="stat-label">Active Range</span>
+            <span class="stat-value stat-mono" id="activeRangeValue">1 – 100</span>
+          </div>
+          <div class="stat-pill">
+            <span class="stat-label">Status</span>
+            <span class="stat-value stat-status" id="gameStatusLabel">Loading</span>
+          </div>
+        </div>
+
+        <!-- Visual narrowed range meter (updates purely from C++ feedback codes) -->
+        <div class="range-meter" aria-hidden="true">
+          <div class="range-track">
+            <div class="range-fill" id="rangeFill"></div>
+          </div>
+          <div class="range-scale">
+            <span>1</span>
+            <span>25</span>
+            <span>50</span>
+            <span>75</span>
+            <span>100</span>
+          </div>
+        </div>
+
+        <!-- Active gameplay view -->
+        <div id="gameplayView" class="gameplay-view">
+          <form id="guessForm" class="guess-form" novalidate autocomplete="off">
+            <label for="guessInput" class="sr-only">Enter your guess between 1 and 100</label>
+            <div class="input-group">
+              <!-- Using type="text" so non-numeric inputs reach the C++ validator directly -->
+              <input
+                id="guessInput"
+                class="guess-input"
+                type="text"
+                inputmode="numeric"
+                placeholder="Enter a number (1–100)"
+                aria-describedby="inputHint feedbackMessage"
+                disabled
+              />
+              <button
+                id="guessButton"
+                class="btn btn-primary"
+                type="submit"
+                disabled
+              >
+                <span class="btn-label">Guess</span>
+                <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M5 12h14"></path>
+                  <path d="m13 6 6 6-6 6"></path>
+                </svg>
+              </button>
+            </div>
+            <p class="input-hint" id="inputHint">
+              Press <kbd>Enter</kbd> to submit &bull; Valid range: 1&ndash;100
+            </p>
+          </form>
+
+          <!-- Feedback message returned by C++ -->
+          <div
+            id="feedbackBanner"
+            class="feedback-banner state-neutral"
+            role="alert"
+            aria-live="assertive"
+          >
+            <span class="feedback-icon" id="feedbackIcon" aria-hidden="true">&#10022;</span>
+            <p class="feedback-message" id="feedbackMessage">
+              Initializing WebAssembly module...
+            </p>
+          </div>
+
+          <!-- Previous guesses history -->
+          <div id="historySection" class="history-section hidden">
+            <span class="history-label">Guess History</span>
+            <div id="guessHistory" class="history-chips" aria-label="Previous guesses"></div>
+          </div>
+
+          <!-- Restart control (always accessible mid-game) -->
+          <div class="actions-footer">
+            <button id="restartButton" class="btn btn-secondary" type="button" disabled>
+              <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
+                <path d="M3 3v5h5"></path>
+              </svg>
+              <span>Restart Game</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Winning screen (shown when C++ reports STATUS_WIN) -->
+        <div id="winScreen" class="win-screen hidden" aria-live="polite">
+          <div class="trophy-ring" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"></path>
+              <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"></path>
+              <path d="M4 22h16"></path>
+              <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"></path>
+              <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"></path>
+              <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"></path>
+            </svg>
+          </div>
+
+          <h2 class="win-title">Congratulations! You guessed it!</h2>
+          <p class="win-subtitle">Thanks for playing! Your result from the C++ engine:</p>
+
+          <div class="win-stats">
+            <div class="win-stat-card">
+              <span class="win-stat-label">Secret Number</span>
+              <span class="win-stat-value" id="winSecretNumber">--</span>
+            </div>
+            <div class="win-stat-card">
+              <span class="win-stat-label">Attempts</span>
+              <span class="win-stat-value" id="winAttemptsCount">--</span>
+            </div>
+          </div>
+
+          <div class="win-actions">
+            <button id="playAgainButton" class="btn btn-primary btn-lg" type="button">
+              <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
+                <path d="M3 3v5h5"></path>
+              </svg>
+              <span>Play Again</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Collapsible real-time C++ std::cout log -->
+        <details class="console-drawer" id="consoleDrawer">
+          <summary class="console-summary">
+            <span class="console-summary-left">
+              <span class="terminal-dot" aria-hidden="true"></span>
+              <span>C++ Console Output</span>
+            </span>
+            <span class="console-chevron" aria-hidden="true">&#9662;</span>
+          </summary>
+          <pre class="console-output" id="consoleOutput" aria-live="polite"></pre>
+        </details>
+      </div>
+
+      <footer class="page-footer">
+        <p>Original C++ console logic running natively in your browser via Emscripten &amp; WebAssembly.</p>
+      </footer>
+    </section>
+  </main>
+
+  <!-- Emscripten-generated module loader (relative path for GitHub Pages) -->
+  <script src="./wasm/guessing_game.js"></script>
+  <!-- Frontend bridge connecting UI controls to the C++ exports -->
+  <script src="./js/app.js"></script>
+</body>
+</html>
